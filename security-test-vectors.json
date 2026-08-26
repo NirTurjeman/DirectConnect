@@ -1,0 +1,48 @@
+{
+  "_comment": "Shared DirectConnect v1 security test vectors. Android and Windows both assert against this file so the two implementations cannot drift. These are throwaway test keys and must never be used for anything else. All values are lowercase hex unless stated otherwise.",
+
+  "curve": "secp256r1",
+  "publicKeyFormat": "SEC1 uncompressed point: 0x04 || X(32) || Y(32)",
+
+  "initiatorPrivate": "9acecfabe5a75c71ab5cdcce8da62344ef8dec715dc669c00f2529d1d6fa5d36",
+  "initiatorPublic": "04e7a026d9bbf0f81897713e1f265a0238e484889e07c783b625895de0b89266d8730b991ab26c7f2cb0a2f64d80bb1c8075bfa9179c80ed84d638517104bddaa0",
+  "responderPrivate": "3beb7840c47d7965014bd991a35f7dddb2634e55398beee993cef13f67386ce7",
+  "responderPublic": "04e4e3274befbd6f86578a6d3f341fe50a4a0df82ef129fbb97e6da58b91b0320d76ce39707d2f342e170b15c56f0f0579458366ab8f6b51851143c05c078d8f5d",
+
+  "sharedSecret": "cd22465b32ae67bed70d254fd94f02046491b4aea9944f63a3255098f452ff44",
+  "salt": "dd897d5dc85e3a0121c570be74346ab7f6fd5b5f62ddca769d28b31500e94ab2",
+  "prk": "1a8eb826f81ba6de5b43907659f07aa001591ca5fcf219094b486e3db3277af4",
+
+  "initiatorToResponderKey": "29f41a40a873f354265c30a5d20fcfe6ccc3b3a5c9f7675b3bc4d541dd0f99a6",
+  "initiatorToResponderNoncePrefix": "d4ec251c",
+  "responderToInitiatorKey": "edd2b511ae6c2bdc942b22cc3fe53ad0ebc6021d1345efe1041d96e6eb6895be",
+  "responderToInitiatorNoncePrefix": "87a857b5",
+
+  "verificationCode": "509159",
+
+  "messageType": "9",
+  "messageId": "7",
+  "sequence": "1",
+  "plaintext": "48656c6c6f205365637572652057696e646f7773",
+  "aad": "010900000000000000070000000000000001",
+  "nonce": "d4ec251c0000000000000001",
+  "securedPayload": "0000000000000001e40235d4425e09a82167845a8308408386f5dfc484b2397c9099ada4da64921b409074d4",
+
+  "_fileComment": "File transfer wire format. The encrypted chunk uses the same session keys as above, on a fresh channel so its sequence number is 1.",
+  "fileTransferId": "7c421f1e9f3a4c6e9b212f0d5a8e4411",
+  "fileName": "photo.jpg",
+  "fileSize": "100000",
+  "fileChunkSize": "65536",
+  "fileTotalChunks": "2",
+  "fileSha256": "cd2df694e424bc7968cc37f47751019e5ca0cd1bdf2e479ea537c3a1c32ee1aa",
+  "fileStartPayload": "7c421f1e9f3a4c6e9b212f0d5a8e441100000000000186a00001000000000002cd2df694e424bc7968cc37f47751019e5ca0cd1bdf2e479ea537c3a1c32ee1aa000970686f746f2e6a7067",
+  "fileChunkIndex": "1",
+  "fileChunkData": "000306090c0f1215181b1e2124272a2d303336393c3f4245484b4e5154575a5d606366696c6f7275787b7e8184878a8d909396999c9fa2a5a8abaeb1b4b7babd",
+  "fileChunkPayload": "7c421f1e9f3a4c6e9b212f0d5a8e441100000001000306090c0f1215181b1e2124272a2d303336393c3f4245484b4e5154575a5d606366696c6f7275787b7e8184878a8d909396999c9fa2a5a8abaeb1b4b7babd",
+  "fileEndPayload": "7c421f1e9f3a4c6e9b212f0d5a8e4411",
+  "fileReceivedPayload": "7c421f1e9f3a4c6e9b212f0d5a8e4411",
+  "fileFailedPayload": "7c421f1e9f3a4c6e9b212f0d5a8e441106",
+  "fileFailedReasonHashMismatch": "6",
+  "fileChunkMessageId": "42",
+  "encryptedFileChunkPayload": "0000000000000001d02546a6b24416a3d933d932f9d16dfce29aa8b60cf2f8a09deaec1759e6427437808ed135321a9c14ceac17fb2c57e99331b421cbe7ccb1e6e22ca00bead71f6abe0fc86dacaf5273b38fadf9a3020f1e437bb340b86313985741fac9817ac4740ca412"
+}
