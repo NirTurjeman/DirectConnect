@@ -1,85 +1,118 @@
 # DirectConnect
 
-DirectConnect is a peer-to-peer communication SDK for an Android Advanced Development course project.
+**DirectConnect** is a peer-to-peer communication SDK developed as an
+**Android Advanced Development** course project.
 
-It is designed primarily for Android, but the architecture supports both **Android ↔ Android** and **Android ↔ Windows** peers over a shared protocol.
+The main product is an Android SDK that allows Android applications to
+discover peers, establish a connection, exchange messages, and transfer
+files securely. The protocol is designed to support both:
 
-## Current status: Phase 3B
+-   **Android ↔ Android**
+-   **Android ↔ Windows**
 
-Phase 2 added **real Android ↔ Android communication over Bluetooth Classic RFCOMM**.
-Phase 3 hardened that session handling and made the Windows test peer a full protocol partner.
-Phase 3A added **application-layer end-to-end encryption** to the DirectConnect session.
-Phase 3B adds **secure bidirectional file transfer** on top of it.
+The Windows application in this repository is a companion/test peer used
+to demonstrate that the protocol is cross-platform.
 
-Working now:
+## Demo Videos
 
-- Bluetooth permissions detection (the demo app requests them)
-- Bluetooth adapter / enabled checks
-- RFCOMM advertising (listen)
-- Bluetooth discovery (bonded devices + scan)
-- Connection request / Accept / Reject
-- DirectConnect handshake (`HELLO`, `DEVICE_INFO`, `CAPABILITIES`)
-- Text messages
-- Automatic ACK
-- Retry if ACK is missing (2 second timeout, 3 retries)
-- Duplicate suppression, so a retransmission is ACKed again but shown once
-- Delivery failure after maximum retries
-- Connection-loss detection that keeps working across repeated sessions
-- Ephemeral ECDH P-256 key exchange on every connection
-- HKDF-SHA256 directional session keys
-- A 6-digit verification code both users confirm
-- AES-256-GCM encryption of application traffic
-- Encrypted file transfer in both directions, with SHA-256 verification
-- Clean disconnect
+-   **Android demo:** [Android_VideoTest.mp4](./Android_VideoTest.mp4)
+-   **Windows demo:** [Windows_VideoTest.mp4](./Windows_VideoTest.mp4)
 
-**Not implemented yet:**
+> Keep both video files in the repository root next to this README so
+> the links above work directly from Git.
 
-- Wi-Fi Direct
-- Transfer resume, several files at once, folders
-- Reconnect
-- Speed statistics
+## Main Features
 
-## Project structure
+-   Bluetooth Classic communication using RFCOMM
+-   Bluetooth discovery and advertising
+-   Connection request with Accept / Reject
+-   Custom DirectConnect binary protocol
+-   Android ↔ Android support
+-   Android ↔ Windows support
+-   Text messaging
+-   Packet ACK and automatic retry
+-   Duplicate-message suppression
+-   Connection-loss handling
+-   End-to-end encrypted sessions
+-   ECDH P-256 key exchange
+-   HKDF-SHA256 session-key derivation
+-   AES-256-GCM encryption and authentication
+-   6-digit security verification code
+-   Secure bidirectional file transfer
+-   File-transfer progress
+-   SHA-256 full-file verification
+-   Final delivery confirmation after the receiver successfully saves
+    and verifies the file
+-   JVM and .NET automated tests
 
-```text
+## Project Structure
+
+``` text
 DirectConnect/
-├── directconnect-sdk/     Android library (the SDK)
-├── demo-android/          Android demo app
-└── windows-test-peer/     Simple WPF Bluetooth test peer
+├── directconnect-sdk/       Android library - the main SDK
+├── demo-android/            Android demo application
+├── windows-test-peer/       WPF companion/test peer
+├── windows-test-peer-tests/ Windows protocol/security tests
+└── security-test-vectors.json
 ```
+
+`directconnect-sdk` contains the reusable Android communication library.
+
+`demo-android` is intentionally separate from the SDK. It demonstrates
+how another Android application can consume the library without
+containing the communication implementation itself.
+
+`windows-test-peer` implements the same DirectConnect wire protocol in
+C# and is used to test Android ↔ Windows interoperability.
 
 ## Architecture
 
-```text
-Application (demo-android)
-        │  requests runtime permissions
-        ▼
-DirectConnectClient          ← public API
-        │
-        ├── ConnectionStateMachine
-        ├── AckManager + retry loop
-        ├── RecentMessageIds        (duplicate suppression)
-        ├── PacketEncoder
-        ├── PacketStreamReader → PacketDecoder
-        │
-        ▼
-   Transport interface
-        └── BluetoothTransport      (RFCOMM)
+``` text
+Android Application
+        |
+        v
+DirectConnectClient
+        |
+        +-- Discovery / Connection
+        +-- Handshake
+        +-- ACK / Retry
+        +-- Secure Session
+        +-- Messages
+        +-- File Transfer
+        |
+        v
+Transport
+        |
+        v
+Bluetooth Classic RFCOMM
+        |
+        v
+Android or Windows Peer
 ```
 
-`PacketStreamReader` only does framing: it reads the 16-byte header, asks
-`PacketDecoder` how long the payload is, reads exactly that many bytes and then hands
-the whole packet to `PacketDecoder`. All validation lives in `PacketDecoder`.
+The application uses a small public API while the protocol, Bluetooth
+communication, security, retries, packet framing, and file-transfer
+logic remain inside the SDK.
 
-Only `MESSAGE` requires an ACK. Handshake packets are request/response, so they are
-not tracked by `AckManager`; `MessageType.requiresAck` says exactly that.
+## Bluetooth Transport
 
-### Binary packet format
+The current transport is **Bluetooth Classic RFCOMM**.
 
-RFCOMM is a byte stream, so the reader always reads the 16-byte header first, then exactly `payloadLength` bytes:
+RFCOMM provides a reliable byte-stream connection over Bluetooth and
+behaves similarly to a serial connection. DirectConnect builds its own
+packet protocol on top of that stream.
 
-```text
-[magic: 2 bytes = 0xDC01]
+Bluetooth service:
+
+``` text
+Service name: DirectConnect
+UUID: c0dc0001-7e55-41dc-b1e7-00000000dc01
+```
+
+### Packet Format
+
+``` text
+[magic: 2 bytes]
 [protocolVersion: 1 byte]
 [messageType: 1 byte]
 [messageId: 8 bytes]
@@ -87,443 +120,567 @@ RFCOMM is a byte stream, so the reader always reads the 16-byte header first, th
 [payload: N bytes]
 ```
 
-Current protocol version: `1`.
+Current protocol version:
 
-Bluetooth service UUID: `c0dc0001-7e55-41dc-b1e7-00000000dc01`  
-Service name: `DirectConnect`
-
-### Peer identity
-
-`Peer.id` is the logical DirectConnect id the peer reports in `DEVICE_INFO`.
-`Peer.transportAddress` is how the current transport reaches it (a Bluetooth address).
-Discovery fills both with the Bluetooth address, because the logical id is only known
-after the handshake. `connect(peer)` always resolves `transportAddress`, so a peer stays
-connectable after `DEVICE_INFO` has replaced its id.
-
-### Connection flow (Bluetooth)
-
-```text
-Phone A                          Phone B (advertising)
-discover ──────────────────────►
-connect RFCOMM ────────────────► accept socket
-CONNECTION_REQUEST ────────────►
-                            ConnectionRequested dialog
-                         user taps Accept
-◄────────────── CONNECTION_ACCEPT
-HELLO / DEVICE_INFO / CAPABILITIES
-                         CONNECTED
-MESSAGE ───────────────────────►
-◄────────────────────────── ACK
+``` text
+1
 ```
 
-## Security architecture
+The packet reader first reads the fixed 16-byte header and then reads
+exactly the declared payload length.
 
-DirectConnect encrypts its own traffic. Bluetooth RFCOMM may already be link-encrypted
-through pairing, but that protection belongs to the transport and stops at the radio.
-The secure session below is built by DirectConnect itself, so it is independent of the
-transport and will work unchanged over Wi-Fi Direct later.
+## Connection Flow
 
-```text
+A connection is not considered ready immediately after the Bluetooth
+socket opens.
+
+``` text
+RFCOMM connection
+      |
+      v
+CONNECTION_REQUEST
+      |
+      v
+ACCEPT / REJECT
+      |
+      v
+HELLO
+      |
+      v
+DEVICE_INFO
+      |
+      v
+CAPABILITIES
+      |
+      v
+SECURING_SESSION
+      |
+      v
+CONNECTED
+```
+
+The receiving user can accept or reject the connection.
+
+After the normal handshake, DirectConnect establishes its encrypted
+session before application data can be exchanged.
+
+## End-to-End Security
+
+DirectConnect does not rely only on Bluetooth pairing security. It adds
+its own application-layer encryption.
+
+``` text
 ECDH P-256
-   -> both sides agree on a shared secret without ever sending it
-
+     |
+     v
+Shared Secret
+     |
+     v
 HKDF-SHA256
-   -> turns that secret into separate keys for each direction
-
+     |
+     v
+Directional Session Keys
+     |
+     v
 AES-256-GCM
-   -> encrypts and authenticates DirectConnect traffic
-
-Verification code
-   -> protects against an unauthenticated man-in-the-middle key exchange
 ```
 
-### Where it sits in the handshake
+### ECDH
 
-```text
-CONNECTION_REQUEST / CONNECTION_ACCEPT
-HELLO / DEVICE_INFO / CAPABILITIES
-        |
-        v
-   SECURING_SESSION
-        KEY_EXCHANGE  both ways
-        derive the same keys
-        show the same 6-digit code
-        both users confirm
-        SECURE_CONFIRM  both ways
-        |
-        v
-     CONNECTED
+Every connection generates a new ephemeral P-256 key pair.
+
+Only the public key is exchanged. The private key never leaves the
+device.
+
+The public key uses the SEC1 uncompressed format:
+
+``` text
+0x04 || X (32 bytes) || Y (32 bytes)
 ```
 
-`CONNECTED` is never reached until both users confirm. If either side presses reject,
-`SECURE_REJECT` is sent and the session closes.
+Android uses the standard Java/Android EC APIs and Windows uses
+`ECDiffieHellman`.
 
-### Key exchange
+### HKDF-SHA256
 
-Every connection generates a **new** ephemeral P-256 key pair, and the private key never
-leaves the device. Only the public key is sent, as the 65-byte SEC1 uncompressed point:
+The raw ECDH shared secret is not used directly as an encryption key.
 
-```text
-0x04 || X (32 bytes, big endian) || Y (32 bytes, big endian)
+HKDF-SHA256 derives separate cryptographic material for:
+
+``` text
+Initiator -> Responder
+Responder -> Initiator
 ```
 
-Android uses `KeyPairGenerator("EC")` with `secp256r1` and `KeyAgreement("ECDH")`.
-Windows uses `ECDiffieHellman` with `ECCurve.NamedCurves.nistP256`.
+Using role-based directions also allows the same design to work for
+Android ↔ Android.
 
-### Key derivation
+### Verification Code
 
-The raw ECDH secret is never used as an AES key. It goes through HKDF-SHA256:
+Both peers display the same 6-digit code during connection.
 
-```text
-salt = SHA-256("DirectConnect v1 salt" || initiatorPublicKey || responderPublicKey)
-PRK  = HKDF-Extract(salt, sharedSecret)
+Example:
+
+``` text
+483921
 ```
 
-The salt binds the derivation to this exact pair of ephemeral keys, so no two sessions
-can derive the same material. Four values are then expanded from the PRK:
+The users compare the number and confirm it on both devices.
 
-```text
-"DirectConnect v1 initiator-to-responder key"     32 bytes
-"DirectConnect v1 initiator-to-responder nonce"    4 bytes
-"DirectConnect v1 responder-to-initiator key"     32 bytes
-"DirectConnect v1 responder-to-initiator nonce"    4 bytes
+The application reaches `CONNECTED` only after both users confirm the
+secure session.
+
+### AES-256-GCM
+
+Application traffic is encrypted with AES-256-GCM.
+
+AES-GCM provides both:
+
+-   confidentiality --- the packet contents cannot be read without the
+    session key;
+-   integrity/authentication --- modified encrypted data fails
+    authentication.
+
+The nonce is 12 bytes:
+
+``` text
+4-byte session/direction prefix
++
+8-byte sequence number
 ```
 
-Labels are role based rather than platform based, so the same scheme works for
-Android to Android as well as Android to Windows. The initiator is whoever sent
-`CONNECTION_REQUEST`; the Windows peer is always the responder.
+Sequence numbers increase during the session and are never reused with
+the same key.
 
-Each side transmits with its own direction's key and receives with the other's.
+## Reliable Messaging
 
-### Verification code
+Normal messages use packet-level ACKs.
 
-```text
-code = HKDF-Expand(PRK, "DirectConnect v1 verification", 4 bytes)
-       read as a big-endian uint32, mod 1000000, padded to 6 digits
+``` text
+MESSAGE
+   |
+   v
+Receiver
+   |
+   v
+ACK
 ```
 
-Because it comes from the shared secret and both public keys, an attacker sitting in the
-middle with two different ECDH exchanges cannot make both devices display the same code.
-This is what the two users are checking when they compare the number.
+If an ACK does not arrive, DirectConnect retries the packet.
 
-### Record format
+A protected packet is encrypted once. Retries resend the exact same
+encrypted packet rather than encrypting the same data again.
 
-Secured packets keep the normal DirectConnect envelope. Only the payload changes:
+Duplicate messages are ACKed again but delivered to the application only
+once.
 
-```text
-[sequenceNumber: 8 bytes big endian]
-[ciphertext: N bytes]
-[GCM tag: 16 bytes]
+## Secure File Transfer
+
+DirectConnect supports encrypted file transfer in both directions:
+
+``` text
+Android -> Windows
+Windows -> Android
+Android -> Android
 ```
 
-The 12-byte nonce is `noncePrefix (4) || sequenceNumber (8)`. The prefix is different per
-direction and per session, and the sequence number never repeats within a direction, so a
-nonce can never be reused with the same key. If the sequence were ever to run out the
-session is closed rather than reusing a nonce.
+Files are streamed in **64 KiB chunks** instead of loading the entire
+file into memory.
 
-The additional authenticated data is the stable header, identical on both platforms:
+### File Protocol
 
-```text
-protocolVersion (1) || messageType (1) || messageId (8) || sequenceNumber (8)
-```
-
-Those fields travel in clear text, so authenticating them means they cannot be modified
-without the tag failing.
-
-### What is encrypted
-
-`MESSAGE`, `ACK`, `PING`, `PONG` and `DISCONNECT` are encrypted once the secure session is
-active. The security handshake itself (`KEY_EXCHANGE`, `SECURE_CONFIRM`, `SECURE_REJECT`)
-stays in clear text because it is what creates the keys. Protected traffic arriving before
-the keys exist is refused rather than accepted in the clear.
-
-### Retries and nonce reuse
-
-A protected packet is encrypted exactly once, and the **encrypted** packet is what the ACK
-tracker stores. A retransmission therefore re-sends identical bytes with the same sequence
-number, so the same nonce is never used for a second encryption.
-
-### Replay
-
-The receiver keeps the highest accepted sequence number per direction and rejects anything
-at or below it. RFCOMM delivers in order, so a strictly increasing sequence is enough and
-no replay window is needed.
-
-### Session cleanup
-
-On disconnect or any security failure the ephemeral private key, the session keys, the
-nonce prefixes, the sequence counters, the confirmation flags, the pending ACK packets and
-the recent message ids are all dropped. A reconnect performs a completely new ECDH
-exchange and shows a new verification code.
-
-### Cross-platform test vectors
-
-`security-test-vectors.json` holds one recorded session: fixed test keys, the ECDH secret,
-the HKDF output, the directional keys, the verification code, the nonce, the AAD and one
-AES-GCM ciphertext. Both the Android tests and the Windows tests assert against that same
-file, so neither implementation can drift from the other.
-
-### Not covered by this phase
-
-There is no persistent identity, no certificates and no trusted-peer store, so the
-verification code must be compared by the two users on every connection.
-
-## File transfer
-
-A file is sent over the same secure session as messages, so every file packet is encrypted
-and authenticated by the existing AES-GCM channel. `sendFile()` before the secure session
-exists is refused with `SecureSessionRequired`.
-
-```text
+``` text
 FILE_START
-   -> metadata: transferId, name, size, chunkSize, totalChunks, SHA-256 of the whole file
-
+    |
+    v
 FILE_CHUNK
-   -> 64 KiB of file, acknowledged and retried like any reliable packet
-
+FILE_CHUNK
+FILE_CHUNK
+    |
+    v
 FILE_END
-   -> the sender has finished transmitting
+    |
+    v
+Receiver verifies file
+    |
+    +-- size
+    +-- all chunks
+    +-- SHA-256
+    +-- successful save
+    |
+    v
+FILE_RECEIVED
+```
+
+`FILE_START` contains:
+
+-   transfer ID
+-   file name
+-   file size
+-   chunk size
+-   number of chunks
+-   SHA-256 hash of the complete source file
+
+Every `FILE_CHUNK` is encrypted and acknowledged.
+
+### ACK Is Not File Delivery
+
+DirectConnect deliberately separates packet delivery from complete file
+delivery.
+
+``` text
+ACK
+=
+one protocol packet arrived
 
 FILE_RECEIVED
-   -> the receiver verified and successfully saved the complete file
-
-FILE_FAILED
-   -> the receiver could not accept it, with a short reason code
+=
+the complete file arrived,
+passed verification,
+and was successfully saved
 ```
 
-### ACK is not the same as delivered
+Therefore the sender does **not** report success simply because all
+chunks were acknowledged.
 
-This is the important distinction in this phase.
+The sender moves through:
 
-```text
-ACK             a single protocol packet arrived
-FILE_RECEIVED   the entire file arrived, passed its checks, and was saved
+``` text
+Preparing
+   ->
+Sending
+   ->
+WaitingForReceiverConfirmation
+   ->
+Completed
 ```
 
-The sender therefore goes through an explicit waiting state:
+`Completed` is reached only after the receiver sends `FILE_RECEIVED`.
 
-```text
-Preparing -> Sending -> WaitingForReceiverConfirmation -> Completed
+If the receiver detects a missing chunk, incorrect size, SHA-256
+mismatch, or save failure, it sends `FILE_FAILED`.
+
+## File Storage
+
+### Android
+
+Files are selected using Android's system document picker.
+
+The SDK does not require broad filesystem access.
+
+Received files are stored in the application's DirectConnect download
+area.
+
+### Windows
+
+Received files are stored under:
+
+``` text
+Downloads\DirectConnect\
 ```
 
-`Completed` is only reached when `FILE_RECEIVED` arrives. Every chunk being acknowledged
-is *not* enough, because at that moment the receiver has still not flushed the file,
-checked its size or checked its hash. If neither `FILE_RECEIVED` nor `FILE_FAILED` arrives
-within 30 seconds, the transfer fails with `FinalConfirmationTimeout`.
+Incoming file names are sanitized and cannot escape the destination
+directory.
 
-The receiving side runs:
+Existing files are not silently overwritten.
 
-```text
-Receiving -> Verifying -> Completed
+For example:
+
+``` text
+photo.jpg
+photo (1).jpg
 ```
 
-and only answers after all four checks pass: every chunk present, correct size, correct
-SHA-256, file closed successfully.
+## Android SDK Usage
 
-### Chunking and reliability
+The Android application communicates through `DirectConnectClient`.
 
-Chunks are 64 KiB (`FileTransferCodec.CHUNK_SIZE`, one named constant). The sender sends one
-chunk, waits for its packet ACK, then sends the next, so nothing is ever held in memory
-beyond a single chunk buffer.
+Example:
 
-`FILE_CHUNK` is the second packet type with `requiresAck = true`, so it uses the existing
-retry mechanism. As with messages, a chunk is encrypted **once** and the encrypted packet is
-what gets retried, so a retransmission re-sends identical bytes and never reuses an AES-GCM
-nonce. Because the retransmission carries a sequence number that was already accepted, the
-secure channel keeps a small window of recent sequence numbers and decrypts it again; the
-receiver then recognises the chunk index it already wrote, skips the write and acknowledges
-again. The file is never written twice.
-
-### Wire format
-
-All values are big endian, and the transfer id is 16 raw UUID bytes so both platforms read
-it identically.
-
-```text
-FILE_START:  transferId 16 | fileSize 8 | chunkSize 4 | totalChunks 4 | sha256 32 | nameLength 2 | name N
-FILE_CHUNK:  transferId 16 | chunkIndex 4 | data N
-FILE_END:    transferId 16
-FILE_RECEIVED: transferId 16
-FILE_FAILED: transferId 16 | reasonCode 1
-```
-
-These payloads are what goes into AES-GCM, so the file name is never visible on the
-transport.
-
-### Where files are saved
-
-Android writes into the app's own Downloads folder
-(`getExternalFilesDir(DIRECTORY_DOWNLOADS)/DirectConnect`), so no storage permission is
-needed. Files are chosen for sending with the system picker (`ACTION_OPEN_DOCUMENT`), so the
-SDK never needs filesystem access of its own.
-
-Windows saves into `Downloads\DirectConnect\`, creating it if needed.
-
-Both sides sanitise the incoming name to its base name only, so a name like
-`..\..\something.exe` becomes `something.exe` and can never escape the download folder.
-An existing file is never overwritten: `photo.jpg` becomes `photo (1).jpg`.
-
-### Limits in this phase
-
-One outgoing and one incoming transfer at a time; a second `sendFile()` is refused with
-`TransferAlreadyInProgress`. There is no resume: if the link drops mid transfer both sides
-fail the transfer, close their file handles and delete the partial file. The Windows peer
-waits for chunk ACKs but does not retransmit; retry is implemented in the Android SDK, which
-is the graded product.
-
-## Usage
-
-```kotlin
+``` kotlin
 val client = DirectConnectClient(applicationContext)
 
 client.startAdvertising()
 client.startDiscovery()
+
 client.connect(peer, TransportType.BLUETOOTH)
-client.acceptConnection(peer)
-client.sendMessage("Hello")
+
+client.sendMessage("Hello DirectConnect")
+
 client.disconnect()
 ```
 
-The SDK never requests runtime permissions itself. If they are missing it emits `DirectConnectError.PermissionDenied`.
+The demo application is responsible for UI operations such as requesting
+Android runtime permissions and opening the system file picker.
 
-## Phase 2 Android ↔ Android Bluetooth Test
+The SDK itself contains the communication implementation.
 
-Use two physical Android phones. Emulators cannot test Bluetooth Classic.
+## Build and Run
 
-1. Build and install the demo app on both phones:
+### Requirements
 
-   ```text
-   gradlew.bat :demo-android:installDebug
-   ```
+-   Android Studio / Android SDK
+-   JDK compatible with the project Gradle version
+-   Physical Android device with Bluetooth
+-   Windows PC with Bluetooth for Android ↔ Windows testing
+-   .NET SDK for the Windows peer
 
-   (`./gradlew` on Linux and macOS.)
+Android emulators cannot be used to validate Bluetooth Classic RFCOMM
+communication.
 
-   Or open the project in Android Studio and Run on each device.
+### Build Android
 
-2. On both phones, open **DirectConnect Demo**.
-3. When Android asks for **Nearby devices** (and on older Android, Location), tap **Allow**.
-4. Turn **Bluetooth** on for both phones.
-5. **Phone B** (receiver): tap **Start Advertising**. Allow the system prompt to make the device discoverable for **120 seconds**. The screen should show `Bluetooth Listener: Active` and `Discoverable: requested` / `yes`. If you deny that prompt, the RFCOMM listener stays on, but Phone A may only find Phone B if the phones are already bonded.
-6. **Phone A** (caller): tap **Scan for Devices**.
-7. On Phone A, find Phone B in **Nearby Devices** and tap **Connect**.
-8. On Phone B, a dialog appears: `"<name> wants to connect"`. Tap **Accept**.
-9. Both phones show a **Secure connection** dialog with the same 6-digit code.
-   Check that the numbers match, then tap **Confirm** on both.
-10. Both screens should show **Secure Connected**.
-11. On Phone A type a message and tap **Send**. It should appear on Phone B.
-12. On Phone B send a reply. It should appear on Phone A.
-13. Tap **Send File**, choose a file, and watch the progress on both phones.
-    The sender only shows "Transfer completed" after the receiver has verified the SHA-256.
-14. Tap **Disconnect** on either phone. Both should leave the chat screen.
+On Windows:
 
-### How to test rejection
+``` powershell
+$env:JAVA_HOME="C:\Program Files\Android\Android Studio\jbr"
+.\gradlew.bat :directconnect-sdk:test
+.\gradlew.bat :demo-android:installDebug
+```
 
-1. Phone B is advertising. Phone A scans and taps **Connect**.
-2. On Phone B tap **Reject**.
-3. Phone A should show a connection-rejected error and not enter the chat screen.
+On Linux/macOS:
 
-### If discovery finds nothing
+``` bash
+./gradlew :directconnect-sdk:test
+```
 
-- Confirm Phone B is still advertising.
-- Confirm both phones granted Nearby devices permission.
-- Keep the phones a few meters apart, not in battery-saver airplane Bluetooth limits.
-- Bonded devices also appear even without a live scan; the other phone still must be advertising for `connect()` to succeed.
+### Verify Android Device
 
-## Planned later
+``` powershell
+& "$env:LOCALAPPDATA\Android\Sdk\platform-tools\adb.exe" devices
+```
 
-| Transport     | Android ↔ Android | Android ↔ Windows | Status         |
-|---------------|-------------------|-------------------|----------------|
-| Bluetooth     | Yes               | Test peer (WPF)   | Implemented    |
-| Wi-Fi Direct  | Planned           | Planned           | Not started    |
-| Auto select   | Yes               | Yes               | Bluetooth only |
+The device should appear with status:
 
-Later phases: encryption, file transfer, reconnect, diagnostics.
+``` text
+device
+```
 
-## Windows test peer
+### Run Windows Test Peer
 
-`windows-test-peer` is a small WPF app used only to test the Android SDK. It is not a Windows SDK.
-
-```text
+``` powershell
 dotnet run --project windows-test-peer
 ```
 
-Or open `windows-test-peer/DirectConnect.WindowsTestPeer.csproj` in Visual Studio.
+Or open:
 
-1. On Windows, turn Bluetooth on and click **Start Listener**.
-   Radio metadata from 32feet is only logged as a diagnostic; the real test is whether
-   `BluetoothListener.Start()` succeeds, so a missing radio report never blocks the listener.
-   If `Start()` fails, the app shows the exception type, message, HResult and inner exception.
-2. Make the PC discoverable in Windows Bluetooth settings if the tablet cannot see it.
-3. On the Android tablet, start a scan and connect to the Windows PC.
-4. Accept the connection dialog on Windows.
-5. Compare the 6-digit security code shown on both devices and confirm on both.
-6. Send messages both ways.
-7. Use **Select File** then **Send File** on either side. The receiver shows progress,
-   then "Received successfully, SHA-256 verified", and **Open Folder** reveals the file in
-   `Downloads\DirectConnect\`.
-
-## Tests
-
-Unit tests run on the JVM and do not need a physical device:
-
-```text
-gradlew.bat :directconnect-sdk:test
+``` text
+windows-test-peer/DirectConnect.WindowsTestPeer.csproj
 ```
 
-Windows tests (public key encoding, ECDH, HKDF, directional keys, verification code,
-nonce format, AAD and AES-GCM, all against the shared vectors):
+in Visual Studio and run it.
 
-```text
+## Android ↔ Windows Demo
+
+1.  Turn Bluetooth on for both devices.
+2.  Start the Windows test peer.
+3.  Click **Start Listener**.
+4.  Open DirectConnect Demo on Android.
+5.  Grant the required **Nearby devices** permission.
+6.  Scan for devices.
+7.  Select the Windows PC and connect.
+8.  Accept the connection on Windows.
+9.  Compare the 6-digit security code shown on both devices.
+10. Confirm the code on both sides.
+11. Wait for **Secure Connected**.
+12. Send a text message from Android to Windows.
+13. Send a reply from Windows to Android.
+14. Select and send a file.
+15. Verify that the receiving side reports successful SHA-256
+    verification.
+16. Verify that the sender reports completion only after final receiver
+    confirmation.
+
+## Android ↔ Android Demo
+
+Two physical Android devices are required.
+
+1.  Install `demo-android` on both devices.
+2.  Enable Bluetooth.
+3.  Grant Nearby Devices permissions.
+4.  On the receiving phone, press **Start Advertising**.
+5.  Allow the Android discoverability request.
+6.  On the other phone, press **Scan for Devices**.
+7.  Select the peer and connect.
+8.  Accept the connection request.
+9.  Compare and confirm the 6-digit security code.
+10. Wait for **Secure Connected**.
+11. Exchange messages.
+12. Send a file and observe transfer progress and final verification.
+
+## Error Handling
+
+The SDK handles expected communication failures without crashing the
+host application.
+
+Examples include:
+
+-   missing Bluetooth permission
+-   Bluetooth disabled
+-   peer not found
+-   connection rejected
+-   connection lost
+-   malformed packet
+-   protocol-version mismatch
+-   missing ACK
+-   security verification rejected
+-   key-exchange failure
+-   AES-GCM authentication/decryption failure
+-   replayed secure packet
+-   source/destination file error
+-   file-size mismatch
+-   SHA-256 mismatch
+-   final file-confirmation timeout
+
+Errors are exposed through the DirectConnect event/error flow so the
+host application can decide how to display them.
+
+## Testing
+
+The project contains JVM tests for the Android SDK and .NET tests for
+Windows interoperability.
+
+Android:
+
+``` powershell
+.\gradlew.bat :directconnect-sdk:test
+```
+
+Windows:
+
+``` powershell
 dotnet test windows-test-peer-tests
 ```
 
-Covered:
+The test suite covers areas including:
 
-- Packet encoding / decoding / malformed packets
-- Stream framing, partial reads, multiple packets in one stream
-- Invalid payload length
-- Unique message IDs
-- ACK matching, retry with the same message ID, failure after max retries
-- Only `MESSAGE` requires an ACK
-- Recent-message-id cache and its eviction
-- FILE_START / FILE_CHUNK / FILE_END / FILE_FAILED codec round trips
-- Chunk splitting for empty, small, exact-boundary and multi-chunk files
-- SHA-256 of a stream, including the empty file
-- Duplicate chunk written once, out-of-order chunk rejected, missing chunk detected
-- Corrupted file fails the hash check, wrong size fails before the hash
-- Incoming names cannot escape the download folder and never overwrite
-- ECDH shared secret symmetry and a fresh key pair per session
-- HKDF against RFC 5869 test case 1, plus deterministic derivation
-- Directional keys differ, and a new session derives different keys
-- AES-GCM round trip, modified ciphertext, modified tag, modified AAD and wrong key
-- Same plaintext under different sequence numbers gives different ciphertext
-- Replayed and out-of-order sequence numbers are rejected
-- Connection request / accept / reject state
-- Protocol version mismatch
-- AUTO transport selection
+-   packet encoding and decoding
+-   malformed packets
+-   stream framing and partial reads
+-   message IDs
+-   ACK and retry
+-   duplicate suppression
+-   connection-state transitions
+-   ECDH shared-secret agreement
+-   HKDF derivation
+-   AES-GCM encryption/decryption
+-   authentication failures
+-   replay detection
+-   verification-code agreement
+-   cross-platform security vectors
+-   file metadata/chunk codecs
+-   file chunking
+-   duplicate chunks
+-   SHA-256 validation
+-   file-delivery confirmation
+-   file-transfer timeout/failure cases
+-   encrypted file transfer
 
-`SessionFlowTest` runs two `DirectConnectClient` instances against each other through
-`FakeTransport`, an in-memory stand-in for a socket. Bytes still pass through the real
-encoder and decoder. It covers:
+A shared `security-test-vectors.json` file is used by Android and
+Windows tests to verify that both implementations interpret the
+cryptographic protocol identically.
 
-- Full connection: request → approve → handshake → both sides `Connected`
-- The connected peer keeps its transport address after `DEVICE_INFO`
-- A message is received once and the ACK clears the pending entry
-- A dropped ACK causes a retransmission that is ACKed again but delivered once
-- Reject ends the session locally instead of reporting a local error
-- Connection loss is still detected after an earlier local disconnect
-- Both sides derive the same verification code
-- CONNECTED is not reached until both users confirm
-- Rejecting the code ends the session on both sides
-- Messages travel encrypted and arrive as plaintext, ACKs are encrypted too
-- A retry re-sends identical encrypted bytes
-- A second session derives new keys and shows a new code
-- A file arrives verified and saved: empty, small and multi-chunk
-- FILE_START and FILE_CHUNK are encrypted on the wire
-- Every chunk acknowledged is still not Completed until FILE_RECEIVED arrives
-- FILE_RECEIVED completes the sender, FILE_FAILED fails it
-- A missing final confirmation fails the transfer after the timeout
-- A lost chunk ACK resends identical encrypted bytes and writes the chunk once
-- Disconnecting mid transfer fails it and leaves no partial file
-#   D i r e c t C o n n e c t  
- 
+## Important Design Decisions
+
+### SDK instead of application logic
+
+Communication logic is inside `directconnect-sdk`, not inside the
+Android demo application.
+
+This allows the SDK to be reused by other Android applications.
+
+### Transport-independent security
+
+ECDH, HKDF and AES-GCM are above the transport layer.
+
+The security design therefore does not depend on RFCOMM and can be
+reused when another transport is added.
+
+### Explicit user verification
+
+The project does not currently maintain certificates or a persistent
+trusted-peer database.
+
+For that reason, users compare the 6-digit code on every new secure
+connection.
+
+### Streaming files
+
+Files are transferred incrementally rather than loaded entirely into
+RAM.
+
+### Final delivery acknowledgement
+
+A packet ACK and a successfully delivered file intentionally mean
+different things.
+
+This prevents the sender from reporting success before the receiver has
+actually reconstructed, verified and saved the file.
+
+## Current Limitations / Future Work
+
+The current version does not yet implement:
+
+-   Wi-Fi Direct
+-   transfer resume
+-   multiple simultaneous file transfers
+-   folder transfer
+-   automatic reconnect
+-   persistent trusted peers
+-   speed statistics
+
+These are intentionally separated from the current implementation so the
+core SDK remains understandable and testable.
+
+## Technologies
+
+### Android
+
+-   Kotlin
+-   Android SDK
+-   Kotlin Coroutines
+-   StateFlow / SharedFlow
+-   Bluetooth Classic RFCOMM
+-   Java Cryptography Architecture
+
+### Windows
+
+-   C#
+-   .NET
+-   WPF
+-   32feet.NET
+-   `System.Security.Cryptography`
+
+### Security
+
+-   ECDH P-256
+-   HKDF-SHA256
+-   AES-256-GCM
+-   SHA-256
+
+## Summary
+
+DirectConnect demonstrates a reusable Android communication SDK rather
+than communication logic tied to one application.
+
+The project combines:
+
+``` text
+Peer Discovery
+      +
+Bluetooth RFCOMM
+      +
+Custom Protocol
+      +
+Reliable Delivery
+      +
+End-to-End Encryption
+      +
+Bidirectional File Transfer
+      +
+Cross-Platform Android/Windows Interoperability
+```
+
+The Android demo demonstrates how an application consumes the SDK, while
+the Windows test peer demonstrates that the protocol can communicate
+with a different platform implementation.
